@@ -30,10 +30,10 @@
     </div>
 
     <span class="opacity-30 mx-0.5">|</span>
-    <span data-testid="telemetry-quality" role="status" :title="telemetryTitle"
+    <output data-testid="telemetry-quality" :title="telemetryTitle"
       :class="quality === 'live' ? 'text-slate-500' : 'text-orange-500'">
       {{ $t(`status.telemetry${quality}`) }}
-    </span>
+    </output>
 
     <span class="opacity-30 mx-0.5">|</span>
     <span class="text-slate-500 dark:text-slate-500 font-medium">
@@ -61,7 +61,7 @@ const props = defineProps<{
   haConnected: boolean
   mqttConnected: boolean
   dataSource?: string
-  telemetry?: InverterState['telemetry']
+  telemetry?: NonNullable<InverterState['telemetry']>
   haMqttConnected?: boolean | null
   uptime?: number
   appVersion: string

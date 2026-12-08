@@ -3,8 +3,7 @@
     <div class="absolute right-0 top-0 h-full w-72 bg-slate-900 p-3 overflow-y-auto shadow-xl">
       <div class="flex items-center justify-between mb-2">
         <span class="text-xs font-bold text-slate-200">{{ t('config.title') }}</span>
-        <!-- biome-ignore lint/a11y/noAutofocus: ModalDialog renders a native modal dialog and restores focus when closed. -->
-        <button type="button" :aria-label="tr('Close settings')" autofocus class="text-slate-400 hover:text-white" @click="$emit('close')">✕</button>
+        <button type="button" :aria-label="tr('Close settings')" class="text-slate-400 hover:text-white" @click="$emit('close')">✕</button>
       </div>
 
       <label class="block mb-2">
@@ -14,7 +13,7 @@
           <option v-for="locale in supportedLocales" :key="locale.code" :value="locale.code">{{ locale.name }}</option>
         </select>
       </label>
-      <p v-if="localeStorageFailed" role="status" class="mb-2 text-xs text-amber-300">{{ tr('Language preference could not be saved. This tab will use your selection until it closes.') }}</p>
+      <output v-if="localeStorageFailed" class="block mb-2 text-xs text-amber-300">{{ tr('Language preference could not be saved. This tab will use your selection until it closes.') }}</output>
       <label class="block mb-2">
         <span class="text-[10px] uppercase text-slate-400"> {{ tr('Camera topic') }} </span>
         <input
