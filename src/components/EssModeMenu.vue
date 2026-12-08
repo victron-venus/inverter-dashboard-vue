@@ -167,7 +167,7 @@ function navigate(event: KeyboardEvent) {
     buttons[next]?.focus()
   }
 }
-async function choose(mode: EssModeId) {
+function choose(mode: EssModeId) {
   if (unavailable.value || pending.value) return
   if (mode === selected.value) {
     closeMenu(true)
