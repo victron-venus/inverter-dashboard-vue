@@ -538,9 +538,8 @@ def candidate_provenance(
     )
 
 
-def prepare(args: argparse.Namespace) -> dict[str, object]:
-    """Freeze one durable plan before any platform build consumes version files."""
-    inputs = event_inputs()
+def resolve_release_channel(inputs: dict[str, object]) -> str:
+    """Resolve the selected channel and enforce dispatch publication gates."""
     channel: object
     kind = os.environ.get("GITHUB_EVENT_NAME")
     if kind == "schedule":
@@ -552,12 +551,18 @@ def prepare(args: argparse.Namespace) -> dict[str, object]:
     rc.require(
         channel in {"nightly", "beta", "rc", "stable"}, "Invalid release channel"
     )
-    channel = cast(str, channel)
     if kind == "workflow_dispatch" and channel != "nightly":
         rc.require(
             os.environ.get("PUBLICATION_ENABLED") == "true",
             "Release channels are not enabled",
         )
+    return cast(str, channel)
+
+
+def prepare(args: argparse.Namespace) -> dict[str, object]:
+    """Freeze one durable plan before any platform build consumes version files."""
+    inputs = event_inputs()
+    channel = resolve_release_channel(inputs)
     gh = StateGitHub(args.repo)
     info, run, snapshot = context(gh, channel)
     policy = cast(dict[str, object], snapshot["data"])
@@ -698,6 +703,42 @@ def fuzz_manifest_fields(
     }
 
 
+def require_default_source(
+    run: dict[str, object], info: dict[str, object], source_ref: tuple[str, object],
+) -> None:
+    """Verify the default branch still points at this run before publication."""
+    captured = source_ref[1]
+    rc.require(
+        isinstance(captured, dict)
+        and captured.get("ref") == f"refs/heads/{info['default_branch']}"
+        and isinstance(captured.get("object"), dict)
+        and cast(dict[str, object], captured["object"]).get("type") == "commit"
+        and cast(dict[str, object], captured["object"]).get("sha") == run["head_sha"],
+        "Default branch moved before source snapshot",
+    )
+
+
+def reused_nightly(
+    gh: StateGitHub, info: dict[str, object], run: dict[str, object],
+    snapshot: dict[str, object], plan: dict[str, object], channel: str,
+) -> dict[str, object] | None:
+    """Reuse an identical qualified nightly release when its inputs are unchanged."""
+    if channel != "nightly" or run["event"] != "schedule":
+        return None
+    reused = scheduled_reuse(
+        gh, info, run, snapshot, cast(str, plan["base_version"])
+    )
+    if not reused:
+        return None
+    return {
+        "status": "reused",
+        "tag": reused,
+        "reason": (
+            "Qualified same-input release; fresh nightly checks and builds passed"
+        ),
+    }
+
+
 # Keep the immutable evidence and final public mutation in the same operation.
 # pylint: disable-next=too-many-locals
 def publish_versioned(args: argparse.Namespace) -> dict[str, object]:
@@ -783,18 +824,9 @@ def publish_versioned(args: argparse.Namespace) -> dict[str, object]:
         if superseded:
             return superseded
         rc.check_workflow_publication(gh, cast(str, plan["source_sha"]))
-        if channel == "nightly" and run["event"] == "schedule":
-            reused = scheduled_reuse(
-                gh, info, run, snapshot, cast(str, plan["base_version"])
-            )
-            if reused:
-                return {
-                    "status": "reused",
-                    "tag": reused,
-                    "reason": (
-                        "Qualified same-input release; fresh nightly checks and builds passed"
-                    ),
-                }
+        reused = reused_nightly(gh, info, run, snapshot, plan, channel)
+        if reused:
+            return reused
         body = rc.release_notes(
             gh,
             cast(str, plan["tag"]),
@@ -810,15 +842,7 @@ def publish_versioned(args: argparse.Namespace) -> dict[str, object]:
         source_ref = (source_path, gh.api(source_path))
         automatic = (run["event"], channel) in {("push", "beta"), ("schedule", "nightly")}
         if automatic:
-            captured = source_ref[1]
-            rc.require(
-                isinstance(captured, dict)
-                and captured.get("ref") == f"refs/heads/{info['default_branch']}"
-                and isinstance(captured.get("object"), dict)
-                and cast(dict[str, object], captured["object"]).get("type") == "commit"
-                and cast(dict[str, object], captured["object"]).get("sha") == run["head_sha"],
-                "Default branch moved before source snapshot",
-            )
+            require_default_source(run, info, source_ref)
 
         def confirm_automatic_source() -> None:
             rc.require(rc.repository_info(gh)["default_branch"] == info["default_branch"],
