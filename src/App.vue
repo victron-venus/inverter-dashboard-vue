@@ -229,10 +229,13 @@ const { isDark, toggleTheme } = useTheme()
 const settingsOpen = ref(false)
 const now = ref(Date.now())
 const essFresh = computed(() => {
-  // Keep idle observations aging, but do not use a throttled timer's old time
-  // when a fresh observation arrives in a background tab.
-  void now.value
-  return isEssModeCommandFresh(state.value.ess_mode, state.value.ess_mode_observed_at)
+  // Reading the display clock keeps this reactive; the live clock keeps a fresh
+  // observation from a background tab from being judged by a throttled timer.
+  return isEssModeCommandFresh(
+    state.value.ess_mode,
+    state.value.ess_mode_observed_at,
+    Math.max(now.value, Date.now()),
+  )
 })
 let essClock: ReturnType<typeof setInterval> | undefined
 onMounted(() => { essClock = setInterval(() => { now.value = Date.now() }, 1000) })
@@ -346,19 +349,19 @@ function canSendWaterMode(payload: Record<string, unknown>): boolean {
   return false
 }
 
-async function onNumberSet(entityId: string, value: number) {
+function onNumberSet(entityId: string, value: number) {
   send('number_set', { entity: entityId, value })
 }
 
-async function onCoverPosition(entityId: string, position: number) {
+function onCoverPosition(entityId: string, position: number) {
   send('set_cover_position', { entity: entityId, position })
 }
 
-async function onMediaControl(entityId: string, action: string) {
+function onMediaControl(entityId: string, action: string) {
   send('media_player', { entity: entityId, mp_action: action })
 }
 
-async function onSceneActivate(entityId: string) {
+function onSceneActivate(entityId: string) {
   send('scene_activate', { entity: entityId })
 }
 
@@ -442,13 +445,13 @@ const solarSources = computed(() => {
 })
 
 let cleanupSystemNotifications: (() => void) | undefined
-onMounted(async () => {
+onMounted(() => {
   if (!readOnly) {
     setNotificationCommandSender(wsSend)
     cleanupSystemNotifications = initSystemNotifications()
   }
   forceUpdateChart()
-  await connectMqtt()
+  connectMqtt()
   if (!readOnly) {
     initHa()
   }

@@ -34,7 +34,7 @@ start,end,import_kwh
       <p> {{ tr('Emporia’s chart API currently omits MainsFromGrid history; net mains data cannot recover gross import. Automatic history synchronization is not available.') }} </p>
     </details>
     <p v-if="error" role="alert">{{ error }}</p>
-    <div role="status" aria-atomic="true"><p v-if="message">{{ message }}</p></div>
+    <output aria-atomic="true">{{ message }}</output>
     <template v-if="history">
       <div class="range">
         <label> {{ tr('First local date') }} <input v-model="range.start" type="date" /></label>

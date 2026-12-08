@@ -10,8 +10,7 @@
         <span class="text-xs font-bold text-red-500 flex items-center gap-1">
           <Video :size="12" /> {{ tr('LIVE:') }} {{ cameraEvent.camera }}
         </span>
-        <!-- biome-ignore lint/a11y/noAutofocus: ModalDialog renders a native modal dialog and restores focus when closed. -->
-        <button type="button" :aria-label="tr('Close camera')" autofocus class="text-slate-400 hover:text-white" @click="close">✕</button>
+        <button type="button" :aria-label="tr('Close camera')" class="text-slate-400 hover:text-white" @click="close">✕</button>
       </div>
       <video autoplay muted controls class="w-full h-full" :src="cameraEvent.url"> {{ tr('Your browser does not support the video tag.') }} </video>
     </div>
