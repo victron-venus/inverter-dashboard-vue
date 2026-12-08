@@ -538,7 +538,9 @@ def candidate_provenance(
     )
 
 
-def resolve_release_channel(inputs: dict[str, object]) -> str:
+def resolve_release_channel(
+    inputs: dict[str, object],
+) -> tuple[str, str | None]:
     """Resolve the selected channel and enforce dispatch publication gates."""
     channel: object
     kind = os.environ.get("GITHUB_EVENT_NAME")
@@ -556,13 +558,13 @@ def resolve_release_channel(inputs: dict[str, object]) -> str:
             os.environ.get("PUBLICATION_ENABLED") == "true",
             "Release channels are not enabled",
         )
-    return cast(str, channel)
+    return cast(str, channel), kind
 
 
 def prepare(args: argparse.Namespace) -> dict[str, object]:
     """Freeze one durable plan before any platform build consumes version files."""
     inputs = event_inputs()
-    channel = resolve_release_channel(inputs)
+    channel, kind = resolve_release_channel(inputs)
     gh = StateGitHub(args.repo)
     info, run, snapshot = context(gh, channel)
     policy = cast(dict[str, object], snapshot["data"])
