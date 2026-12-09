@@ -3,22 +3,30 @@
     <div class="absolute right-0 top-0 h-full w-72 bg-slate-900 p-3 overflow-y-auto shadow-xl">
       <div class="flex items-center justify-between mb-2">
         <span class="text-xs font-bold text-slate-200">{{ t('config.title') }}</span>
-        <button type="button" aria-label="Close settings" autofocus class="text-slate-400 hover:text-white" @click="$emit('close')">✕</button>
+        <button type="button" :aria-label="tr('Close settings')" class="text-slate-400 hover:text-white" @click="$emit('close')">✕</button>
       </div>
 
       <label class="block mb-2">
-        <span class="text-[10px] uppercase text-slate-400">Camera topic</span>
+        <span class="text-[10px] uppercase text-slate-400">{{ tr('Language') }}</span>
+        <select data-testid="locale-select" :value="localePreference" class="mt-0.5 w-full bg-slate-800 rounded px-2 py-1 text-xs text-slate-200" @change="changeLocale">
+          <option value="system">{{ tr('System default') }}</option>
+          <option v-for="locale in supportedLocales" :key="locale.code" :value="locale.code">{{ locale.name }}</option>
+        </select>
+      </label>
+      <output v-if="localeStorageFailed" class="block mb-2 text-xs text-amber-300">{{ tr('Language preference could not be saved. This tab will use your selection until it closes.') }}</output>
+      <label class="block mb-2">
+        <span class="text-[10px] uppercase text-slate-400"> {{ tr('Camera topic') }} </span>
         <input
           v-model="cameraTopic"
           class="mt-0.5 w-full bg-slate-800 rounded px-2 py-1 text-xs text-slate-200"
-          placeholder="(disabled)"
+          :placeholder="tr('(disabled)')"
         />
       </label>
 
       <div class="mt-3 border-t border-slate-800 pt-2 space-y-1">
-        <span class="text-[10px] uppercase text-slate-400">Connection</span>
-        <label v-for="f in CONNECTION" :key="f.key" class="block">
-          <span class="text-[10px] uppercase text-slate-400">{{ f.label }}</span>
+        <span class="text-[10px] uppercase text-slate-400"> {{ tr('Connection') }} </span>
+        <label v-for="f in supportedConnections" :key="f.key" class="block">
+          <span class="text-[10px] uppercase text-slate-400">{{ tr(f.label) }}</span>
           <input
             v-model="conn[f.key]"
             :type="'secret' in f && f.secret ? 'password' : 'text'"
@@ -28,13 +36,13 @@
         </label>
       </div>
 
-      <div class="space-y-1">
+      <fieldset :aria-label="tr('Dashboard sections')" class="m-0 min-w-0 border-0 p-0 space-y-1">
         <label
           v-for="opt in VISIBILITY"
           :key="opt.key"
           class="flex items-center justify-between text-xs text-slate-300 py-0.5"
         >
-          {{ t(opt.label, opt.fallback) }}
+          {{ tr(opt.fallback) }}
           <input
             type="checkbox"
             :checked="visibility[opt.key] !== false"
@@ -42,9 +50,19 @@
             @change="toggle(opt.key, ($event.target as HTMLInputElement).checked)"
           />
         </label>
+      </fieldset>
+
+      <div class="mt-3 border-t border-slate-800 pt-2 text-slate-300">
+        <TariffConfiguration v-if="open" tariff-scope="dashboard" :configured-tariff="state.ui_config?.electricity_tariff"
+          :controller-writable="tariffWritable" :controller-revision="tariffRevision" :save-plan="saveControllerTariff" />
       </div>
 
+      <SystemNotificationSettings v-if="open" />
+
+      <p v-if="connectionError" role="alert" class="mt-3 text-xs text-red-300">{{ connectionError }}</p>
+
       <button
+        type="button"
         class="mt-3 w-full rounded bg-blue-600 hover:bg-blue-500 py-1.5 text-xs font-bold text-white"
         @click="save"
       >
@@ -55,12 +73,23 @@
 </template>
 
 <script setup lang="ts">
+import { localized, type DisplayText } from '../i18n/messages'
+
+import { tr, supportedLocales, localePreference, setLocale, type LocaleCode } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { TariffPlan } from '../tariffs/model'
+import TariffConfiguration from '../tariffs/TariffConfiguration.vue'
 import ModalDialog from './ModalDialog.vue'
+import SystemNotificationSettings from './SystemNotificationSettings.vue'
 import { state } from '../composables/useInverterState'
 
-const props = defineProps<{ open: boolean }>()
+const props = defineProps<{
+  open: boolean
+  tariffWritable?: boolean
+  tariffRevision?: string
+  saveControllerTariff?: (plan: TariffPlan | null, revision: string) => Promise<void>
+}>()
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'save', patch: Record<string, unknown>): void
@@ -76,8 +105,19 @@ const VISIBILITY = [
   { key: 'show_ha_media', label: 'sections.media', fallback: 'Media players' },
   { key: 'show_ha_scenes', label: 'sections.scenes', fallback: 'Scenes' },
   { key: 'show_ha_weather', label: 'sections.weather', fallback: 'Weather' },
+  { key: 'show_daily_stats', label: 'sections.dailyStats', fallback: 'Daily energy' },
+  { key: 'show_header_toggles', label: 'sections.headerToggles', fallback: 'Control buttons' },
+  { key: 'show_batteries', label: 'sections.batteries', fallback: 'Batteries' },
+  { key: 'show_solar_production', label: 'sections.solarProduction', fallback: 'Solar production' },
+  { key: 'show_active_loads', label: 'sections.activeLoads', fallback: 'Active loads' },
+  { key: 'show_ha_sensors', label: 'sections.sensors', fallback: 'Sensors' },
+  { key: 'show_ha_numbers', label: 'sections.numbers', fallback: 'Numbers' },
 ] as const
 
+const localeStorageFailed = ref(false)
+function changeLocale(event: Event) {
+  localeStorageFailed.value = !setLocale((event.target as HTMLSelectElement).value as LocaleCode | 'system')
+}
 const settings = computed(() => state.value.ui_config?.settings ?? {})
 const visibility = computed<Record<string, boolean | undefined>>(() => {
   const out: Record<string, boolean | undefined> = {}
@@ -87,8 +127,8 @@ const visibility = computed<Record<string, boolean | undefined>>(() => {
 
 const { t } = useI18n()
 
-// Connection fields written back at save; secrets masked server-side as
-// "***" — sending that literal back is skipped so stored values survive.
+// Only connection edits are patched; an unchanged server default may not be
+// valid for a different transport. Masked credentials are never sent back.
 const CONNECTION = [
   { key: 'mqtt_host', label: 'MQTT host' },
   { key: 'mqtt_port', label: 'MQTT port' },
@@ -98,7 +138,10 @@ const CONNECTION = [
   { key: 'ha_token', label: 'HA token', secret: true },
 ] as const
 
+const supportedConnections = computed(() => CONNECTION.filter((field) => Object.keys(settings.value).includes(field.key)))
 const conn = ref<Record<string, string>>({})
+let connectionBaseline: Record<string, string> = {}
+const connectionError = ref<DisplayText>('')
 
 // Local edit buffers, seeded from the server state when the drawer opens.
 const cameraTopic = ref('')
@@ -108,11 +151,13 @@ watch(
     if (!o) return
     cameraTopic.value = settings.value.camera_topic ?? ''
     const next: Record<string, string> = {}
-    for (const f of CONNECTION) {
+    for (const f of supportedConnections.value) {
       const v = settings.value[f.key]
       next[f.key] = v == null ? '' : String(v)
     }
+    connectionBaseline = { ...next }
     conn.value = next
+    connectionError.value = ''
   },
   { immediate: true }
 )
@@ -122,11 +167,22 @@ function toggle(key: string, val: boolean) {
 }
 
 function save() {
+  connectionError.value = ''
   const patch: Record<string, unknown> = { camera_topic: cameraTopic.value.trim() }
-  for (const f of CONNECTION) {
+  for (const f of supportedConnections.value) {
     const raw = (conn.value[f.key] ?? '').trim()
-    if (raw === '' || raw === '***') continue // empty/masked → keep stored value
-    patch[f.key] = f.key === 'mqtt_port' ? Number(raw) : raw
+    if (raw === (connectionBaseline[f.key] ?? '').trim()) continue
+    if ('secret' in f && f.secret && raw === '***') continue
+    if (f.key === 'mqtt_port') {
+      const port = Number(raw)
+      if (raw === '' || !Number.isInteger(port) || port < 1 || port > 65535) {
+        connectionError.value = localized('MQTT port must be an integer from 1 to 65535.')
+        return
+      }
+      patch[f.key] = port
+    } else {
+      patch[f.key] = raw
+    }
   }
   emit('save', patch)
 }

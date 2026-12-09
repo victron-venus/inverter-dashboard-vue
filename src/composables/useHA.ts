@@ -8,7 +8,7 @@ import type {
   HaWeatherDisplay,
 } from '../types/ha'
 import { isPublicMode } from '../config/publicMode'
-import { resolveHeaderToggleState } from '../utils'
+import { controlBooleanState, DEFAULT_INVERTER_CONTROLS, resolveHeaderToggleState } from '../utils'
 import { state } from './useInverterState'
 
 // HA initialization and cleanup
@@ -40,6 +40,18 @@ function populateFiltered(
   target.weather.value = (f.weather as HaWeatherDisplay) ?? null
 }
 
+/** Current HA adapters send booleans; legacy snapshots may carry measured watts. */
+export function appliancePowerActive(value: boolean | number | undefined): boolean | undefined {
+  if (typeof value === 'boolean') return value
+  return typeof value === 'number' && Number.isFinite(value) ? value > 1 : undefined
+}
+
+// These compatibility hooks do not depend on a particular HA subscription.
+// eslint-disable-next-line @typescript-eslint/no-empty-function
+function initHa() {}
+// eslint-disable-next-line @typescript-eslint/no-empty-function
+function setWindowHidden(_hidden: boolean) {}
+
 export function useHA() {
   const haSensors = ref<HaSensorDisplay[]>([])
   const haNumbers = ref<HaNumberDisplay[]>([])
@@ -48,11 +60,9 @@ export function useHA() {
   const haScenes = ref<HaSceneDisplay[]>([])
   const haWeather = ref<HaWeatherDisplay | null>(null)
 
-  const haEnabled = computed(() => !!state.value.ha_direct_connected)
+  const haEnabled = computed(() => state.value.features?.ha === true || state.value.ha_direct_connected === true
+    || !!state.value.ui_config?.home_buttons?.length || !!state.value.ha_filtered)
   const haConnected = computed(() => !!state.value.ha_direct_connected)
-
-  const waterValveEntity = computed(() => 'switch.shutoff_valve')
-  const pumpSwitchEntity = computed(() => 'switch.pump_switch')
 
   const waterValveState = computed(() =>
     state.value.water_valve === undefined ? undefined : coerceBool(state.value.water_valve)
@@ -70,14 +80,14 @@ export function useHA() {
 
   const washerRunning = computed(() => {
     if (state.value.washer_time !== undefined) return state.value.washer_time > 0
-    if (state.value.washer_power !== undefined) return coerceBool(state.value.washer_power)
+    if (state.value.washer_power !== undefined) return appliancePowerActive(state.value.washer_power)
     const power = state.value.loads?.washer
     return power === undefined ? undefined : (power as number) > 10
   })
 
   const dryerRunning = computed(() => {
     if (state.value.dryer_time !== undefined) return state.value.dryer_time > 0
-    if (state.value.dryer_power !== undefined) return coerceBool(state.value.dryer_power)
+    if (state.value.dryer_power !== undefined) return appliancePowerActive(state.value.dryer_power)
     const power = state.value.loads?.dryer
     return power === undefined ? undefined : (power as number) > 10
   })
@@ -87,36 +97,14 @@ export function useHA() {
   const homeButtons = computed(() => {
     if (publicMode) return []
     const uiConfig = state.value.ui_config || {}
-    return uiConfig.home_buttons || []
+    return (uiConfig.home_buttons || []).filter(button => button.enabled !== false)
   })
 
   const headerToggles = computed(() => {
     if (publicMode) return []
     const uiConfig = state.value.ui_config || {}
-    if (uiConfig.header_toggles && uiConfig.header_toggles.length > 0) {
-      return uiConfig.header_toggles
-    }
-    return [
-      { id: 'only_charging', label: 'ONLY CHARGING', entity: 'input_boolean.only_charging' },
-      { id: 'no_feed', label: 'NO FEED', entity: 'input_boolean.no_feed' },
-      { id: 'house_support', label: 'HOUSE SUPPORT', entity: 'input_boolean.house_support' },
-      { id: 'charge_battery', label: 'CHARGE BATTERY', entity: 'input_boolean.charge_battery' },
-      {
-        id: 'do_not_supply_charger',
-        label: 'DO NOT SUPPLY EV',
-        entity: 'input_boolean.do_not_supply_charger',
-      },
-      {
-        id: 'set_limit_to_ev_charger',
-        label: 'LIMIT TO EV',
-        entity: 'input_boolean.set_limit_to_ev_charger',
-      },
-      {
-        id: 'minimize_charging',
-        label: 'MINIMIZE CHARGING',
-        entity: 'input_boolean.minimize_charging',
-      },
-    ]
+    // An explicit empty list is a deliberate user/daemon choice.
+    return uiConfig.header_toggles ?? DEFAULT_INVERTER_CONTROLS
   })
 
   const buttonStates = computed(() => {
@@ -124,10 +112,7 @@ export function useHA() {
     homeButtons.value.forEach(
       (btn: { id: string; label: string; entity: string; state_key?: string }) => {
         const stateKey = btn.state_key || `home_${btn.id}`
-        let val = state.value.booleans?.[stateKey]
-        if (typeof val === 'string') val = val === 'true' || val === '1'
-        else if (typeof val === 'number') val = val !== 0
-        states[btn.id] = val ? 'on' : 'off'
+        states[btn.id] = controlBooleanState(state.value.booleans?.[stateKey])
       }
     )
     return states
@@ -162,13 +147,9 @@ export function useHA() {
     { immediate: true, deep: true }
   )
 
-  // eslint-disable-next-line @typescript-eslint/no-empty-function
-  function initHa() {}
   function cleanupHa() {
     stopFilteredWatch()
   }
-  // eslint-disable-next-line @typescript-eslint/no-empty-function
-  function setWindowHidden(_hidden: boolean) {}
 
   return {
     haEnabled,
@@ -179,8 +160,6 @@ export function useHA() {
     headerToggles,
     buttonStates,
     headerToggleStates,
-    waterValveEntity,
-    pumpSwitchEntity,
     waterValveState,
     pumpSwitchState,
     haSensors,
