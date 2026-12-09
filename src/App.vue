@@ -4,13 +4,21 @@
       <!-- Dashboard Header -->
       <div class="flex items-center justify-between mb-1">
         <AppHeader
-          :dryRun="coerceBool(state.dry_run)"
+          :dryRun="dryRun"
           :essClass="essClass"
           :essText="essText"
+          :essMode="state.ess_mode"
+          :essFresh="essFresh"
+          :essControlsAvailable="state.ess_mode_controls_available"
+          :commandError="commandError"
+          :commandPending="commandBusy"
+          :haControlsAvailable="haControlsAvailable"
           :headerToggles="headerToggles"
           :toggleStates="headerToggleStates"
           :isDark="isDark"
           :readOnly="readOnly"
+          :controlsAvailable="controllerControlsAvailable"
+          :showHeaderToggles="uiSettings.show_header_toggles"
           @send="send"
           @toggle-theme="toggleTheme"
           @open-settings="settingsOpen = true"
@@ -20,22 +28,30 @@
       <!-- Dashboard Content -->
       <div class="flex-1 overflow-y-auto pr-0.5 flex flex-col gap-1 scrollbar-hide">
         <NotificationBanner />
+        <output v-if="commandMessage" class="text-xs px-2 py-1" :class="commandFailed ? 'text-red-600' : 'text-slate-600 dark:text-slate-300'" aria-live="polite">{{ tr(commandMessage) }}</output>
 
         <CameraPopup />
 
         <SettingsDrawer
           v-if="!readOnly"
           :open="settingsOpen"
+          :tariffWritable="tariffWritable" :tariffRevision="tariffRevision" :saveControllerTariff="saveControllerTariff"
           @close="settingsOpen = false"
           @save="onSaveSettings"
         />
-        <DailyStats />
+        <DailyStats v-if="uiSettings.show_daily_stats !== false" :readOnly="readOnly" />
 
         <StatCards
           :gt="state.gt"
           :g1="state.g1"
           :g2="state.g2"
           :g3="state.g3"
+          :gridL1Available="state.grid_l1_available"
+          :gridL2Available="state.grid_l2_available"
+          :gridL3Available="state.grid_l3_available"
+          :gridBackup="state.grid_backup"
+          :gridUsingBackup="state.grid_using_backup"
+          :gridBackupObservedAt="state.grid_backup_observed_at"
           :tt="state.tt"
           :t1="state.t1"
           :t2="state.t2"
@@ -49,6 +65,14 @@
           :batteryCurrent="state.battery_current"
           :setpoint="state.setpoint"
           :inverterState="state.inverter_state"
+          :overrideStatus="state.setpoint_override"
+          :overrideSource="state.data_source"
+          :overrideObservedAt="state.setpoint_override_observed_at"
+          :overrideAvailable="state.setpoint_override_controls_available === true"
+          :overrideConnected="commandConnected && nativeConnected"
+          :readOnly="readOnly"
+          :commandError="commandError"
+          @send="send"
         />
 
         <div class="grid grid-cols-1 md:grid-cols-12 gap-1">
@@ -58,28 +82,32 @@
           <div class="md:col-span-4">
             <SidePanel
               :features="state.features"
+              :appConfig="uiSettings"
+              :haControlsAvailable="haControlsAvailable"
+              :commandPending="commandBusy"
               :evCharging="evCharging"
               :evPower="evPower"
               :evPowerWatts="evPowerWatts"
               :evChargingKw="evChargingKw"
               :evLoadPower="evLoadPower"
-              :carSoc="state.car_soc"
+              :carSoc="ev.soc"
+              :evPresent="ev.present"
               :waterLevel="state.water_level"
-              :pumpMode="state.pump_mode"
+              :waterVisible="waterVisible"
+              :pumpMode="state.water_pump_mode ?? state.pump_mode"
               :waterValveMode="state.water_valve_mode"
-              :waterControlsAvailable="state.water_controls_available"
-              :waterValve="waterValveState"
-              :pumpSwitch="pumpSwitchState"
-              :pumpSwitchEntity="pumpSwitchEntity"
-              :waterValveEntity="waterValveEntity"
+              :waterPumpControlsAvailable="waterPumpControlsAvailable"
+              :waterValveControlsAvailable="waterValveControlsAvailable"
+              :waterValve="state.water_valve"
+              :pumpSwitch="state.pump_switch"
               :dishwasherRunning="dishwasherRunning"
               :dishwasherDuration="state.dishwasher_duration"
               :washerRunning="washerRunning"
               :washerTime="state.washer_time"
-              :washerPower="state.washer_power"
+              :washerPower="appliancePowerActive(state.washer_power)"
               :dryerRunning="dryerRunning"
               :dryerTime="state.dryer_time"
-              :dryerPower="state.dryer_power"
+              :dryerPower="appliancePowerActive(state.dryer_power)"
               :homeButtons="homeButtons"
               :buttonStates="buttonStates"
               :haSensors="haSensors"
@@ -106,18 +134,20 @@
         <BatterySolarPanel
           :batteries="batteries"
           :solarSources="solarSources"
-          :showBatteries="true"
-          :showSolar="true"
+          :showBatteries="uiSettings.show_batteries !== false"
+          :showSolar="uiSettings.show_solar_production !== false"
         />
 
-        <LoadsTable :sortedLoads="sortedLoads" />
+        <LoadsTable v-if="uiSettings.show_active_loads !== false" :loads="sortedLoads" />
       </div>
 
       <!-- Bottom Status Bar -->
       <StatusBar
         :haEnabled="haEnabled"
         :haConnected="haConnected"
-        :mqttConnected="mqttConnected"
+        :mqttConnected="nativeConnected"
+        :dataSource="state.data_source"
+        :telemetry="state.telemetry"
         :haMqttConnected="null"
         :uptime="state.uptime"
         :appVersion="state.dashboard_version || ''"
@@ -129,7 +159,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { tr, formatNumber } from './i18n'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import AppHeader from './components/AppHeader.vue'
 import BatterySolarPanel from './components/BatterySolarPanel.vue'
 import CameraPopup from './components/CameraPopup.vue'
@@ -143,23 +174,35 @@ import SidePanel from './components/SidePanel.vue'
 import StatCards from './components/StatCards.vue'
 import StatusBar from './components/StatusBar.vue'
 import { useChart } from './composables/useChart'
+import { useControllerTariff } from './composables/useControllerTariff'
+import { useCommandFeedback } from './composables/useCommandFeedback'
+import { isSetpointOverrideFresh } from './setpointOverride'
 import { useConnection } from './composables/useConnection'
 import { setNotificationCommandSender } from './composables/useNotifications'
-import { useHA } from './composables/useHA'
+import { appliancePowerActive, useHA } from './composables/useHA'
 import { initSystemNotifications } from './composables/useSystemNotifications'
 import { useTheme } from './composables/useTheme'
 import { isPublicMode } from './config/publicMode'
-import { formatPower, inverterControlFlagKey } from './utils'
+import { isEssModeCommandFresh } from './essMode'
+import { essStatus, evTelemetry } from './controllerTelemetry'
+import { activeLoads, waterControlAvailable, waterPresent } from './nativeSections'
+import { connectionStatus } from './telemetry'
+import { controlBooleanState, formatPower, inverterControlFlagKey, resolveHeaderToggleState } from './utils'
 
 const readOnly = isPublicMode()
 
 const {
   state,
   mqttConnected,
+  commandConnected,
+  commandError,
+  commandResult,
   connectMqtt,
   send: wsSend,
   cleanup: cleanupConnection,
 } = useConnection()
+
+const { busy: commandBusy, message: commandMessage, failed: commandFailed, submit: submitCommand, refuse: refuseCommand } = useCommandFeedback(commandConnected, commandError, commandResult, wsSend)
 
 if (!readOnly) setNotificationCommandSender(wsSend)
 
@@ -170,10 +213,6 @@ const {
   buttonStates,
   headerToggles,
   headerToggleStates,
-  waterValveEntity,
-  pumpSwitchEntity,
-  waterValveState,
-  pumpSwitchState,
   haSensors,
   haNumbers,
   haCovers,
@@ -183,57 +222,155 @@ const {
   dishwasherRunning,
   washerRunning,
   dryerRunning,
-  coerceBool,
   initHa,
   cleanupHa,
 } = useHA()
 const { isDark, toggleTheme } = useTheme()
 const settingsOpen = ref(false)
+const now = ref(Date.now())
+const essFresh = computed(() => {
+  // Reading the display clock keeps this reactive; the live clock keeps a fresh
+  // observation from a background tab from being judged by a throttled timer.
+  return isEssModeCommandFresh(
+    state.value.ess_mode,
+    state.value.ess_mode_observed_at,
+    Math.max(now.value, Date.now()),
+  )
+})
+let essClock: ReturnType<typeof setInterval> | undefined
+onMounted(() => { essClock = setInterval(() => { now.value = Date.now() }, 1000) })
+onUnmounted(() => { clearInterval(essClock) })
 const uiSettings = computed(() => state.value.ui_config?.settings ?? {})
+const nativeConnected = computed(() => mqttConnected.value && connectionStatus(state.value) !== false)
+const { writable: tariffWritable, revision: tariffRevision, save: saveControllerTariff } = useControllerTariff({
+  state, connected: computed(() => commandConnected.value && nativeConnected.value), readOnly, commandError, send: wsSend,
+})
+const controllerControlsAvailable = computed(() =>
+  commandConnected.value && nativeConnected.value && state.value.controller_controls_available !== false
+)
+const waterPumpControlsAvailable = computed(() =>
+  commandConnected.value && nativeConnected.value && waterControlAvailable(state.value, 'pump'))
+const waterValveControlsAvailable = computed(() =>
+  commandConnected.value && nativeConnected.value && waterControlAvailable(state.value, 'valve'))
+const haControlsAvailable = ref(false)
+watch([now, commandConnected, state], () => {
+  const at = state.value.ha_observed_at
+  const age = typeof at === 'number' ? Date.now() / 1000 - at : Number.NaN
+  haControlsAvailable.value = !readOnly && commandConnected.value && state.value.ha_direct_connected === true
+    && state.value.ha_controls_available === true && age >= 0 && age <= 30
+}, { immediate: true, flush: 'sync' })
+const waterSeen = ref(false)
+watchEffect(() => { if (waterPresent(state.value)) waterSeen.value = true })
+const waterVisible = computed(() => waterSeen.value || waterPresent(state.value))
+const dryRun = computed(() => {
+  const value = controlBooleanState(state.value.dry_run)
+  return value === 'unavailable' ? undefined : value === 'on'
+})
 function onSaveSettings(patch: Record<string, unknown>) {
   send('set_settings', patch)
 }
 const { chartOption, forceUpdateChart } = useChart(isDark)
 
-async function send(action: string, payload: Record<string, unknown> = {}) {
-  if (readOnly) return
-  // Control flags: publish bare key on Cerbo MQTT (desktop parity).
-  if (action === 'toggle' && typeof payload.entity === 'string') {
-    const flag = inverterControlFlagKey(payload.entity)
-    if (flag) payload = { ...payload, entity: flag }
-  }
-  wsSend(action, payload)
+function flagTogglePayload(payload: Record<string, unknown>): Record<string, unknown> | null {
+  if (typeof payload.entity !== 'string') return payload
+  const flag = inverterControlFlagKey(payload.entity)
+  if (!flag) return payload
+  if (!controllerControlsAvailable.value) return null
+  const current = resolveHeaderToggleState({ id: flag, entity: flag }, state.value.booleans ?? {})
+  if (current === 'unavailable') return null
+  return { ...payload, entity: flag, state: payload.state ?? (current === 'on' ? 'off' : 'on') }
 }
 
-async function onNumberSet(entityId: string, value: number) {
+function selectionAllowed(action: string, payload: Record<string, unknown>): boolean {
+  if (readOnly || !commandConnected.value || !nativeConnected.value) return false
+  if (action === 'set_ess_mode') {
+    return controllerControlsAvailable.value
+      && isEssModeCommandFresh(state.value.ess_mode, state.value.ess_mode_observed_at)
+      && state.value.ess_mode_controls_available === true
+      && state.value.ess_mode?.selection_supported === true && dryRun.value === false
+  }
+  const valueValid = payload.value === null || (typeof payload.value === 'number'
+    && Number.isInteger(payload.value) && payload.value >= -2147483648 && payload.value <= 2147483647)
+  return valueValid && state.value.setpoint_override_controls_available === true
+    && isSetpointOverrideFresh(state.value.setpoint_override, state.value.setpoint_override_observed_at)
+}
+
+function sendSelection(action: string, payload: Record<string, unknown>) {
+  try {
+    if (!selectionAllowed(action, payload) || !wsSend(action, payload)) refuseSelection(action, payload)
+  } catch {
+    // Vue events cannot propagate parent transport failures back to the control.
+    refuseSelection(action, payload)
+  }
+}
+
+function genericCommandAllowed(action: string, payload: Record<string, unknown>): boolean {
+  const nativeBlocked = (action === 'ess_mode' || action === 'dry_run') && !controllerControlsAvailable.value
+  const waterBlocked = action === 'water_mode' && !canSendWaterMode(payload)
+  const haAction = ['number_set', 'set_cover_position', 'media_player', 'scene_activate'].includes(action)
+    || (action === 'toggle' && typeof payload.entity === 'string' && inverterControlFlagKey(payload.entity) === null)
+  return !(nativeBlocked || waterBlocked || (haAction && !haCommandFresh()))
+}
+
+function send(action: string, payload: Record<string, unknown> = {}) {
+  if (action === 'set_setpoint_override' || action === 'set_ess_mode') {
+    sendSelection(action, payload)
+    return
+  }
+  if (readOnly || commandBusy.value) return
+  if (action === 'toggle') {
+    const normalized = flagTogglePayload(payload)
+    if (normalized === null) { refuseCommand(); return }
+    payload = normalized
+  }
+  if (!genericCommandAllowed(action, payload)) { refuseCommand(); return }
+  submitCommand(action, payload)
+}
+
+function refuseSelection(action: string, payload: Record<string, unknown>) {
+  if (typeof payload.request_id !== 'string') return
+  commandError.value = {
+    action, request_id: payload.request_id,
+    error: 'Control is unavailable. No change was sent.',
+    localMessage: 'Control is unavailable. No change was sent.',
+  }
+}
+
+function haCommandFresh(): boolean {
+  const at = state.value.ha_observed_at
+  const age = typeof at === 'number' ? Date.now() / 1000 - at : Number.NaN
+  return haControlsAvailable.value && age >= 0 && age <= 30
+}
+
+function canSendWaterMode(payload: Record<string, unknown>): boolean {
+  if (payload.mode !== 0 && payload.mode !== 1 && payload.mode !== 2) return false
+  if (payload.which === 'pump') return waterPumpControlsAvailable.value
+  if (payload.which === 'valve') return waterValveControlsAvailable.value
+  return false
+}
+
+function onNumberSet(entityId: string, value: number) {
   send('number_set', { entity: entityId, value })
 }
 
-async function onCoverPosition(entityId: string, position: number) {
+function onCoverPosition(entityId: string, position: number) {
   send('set_cover_position', { entity: entityId, position })
 }
 
-async function onMediaControl(entityId: string, action: string) {
+function onMediaControl(entityId: string, action: string) {
   send('media_player', { entity: entityId, mp_action: action })
 }
 
-async function onSceneActivate(entityId: string) {
+function onSceneActivate(entityId: string) {
   send('scene_activate', { entity: entityId })
 }
 
+const ess = computed(() => essStatus(state.value.ess_mode))
 const essClass = computed(() => {
-  const m = state.value.ess_mode
-  if (!m) return 'off'
-  if (m.mode_name === 'Off' || m.mode_name === 'Charger only') return 'off'
-  return 'on'
+  if (!ess.value.available) return 'unavailable'
+  return ess.value.active ? 'on' : 'off'
 })
-
-const essText = computed(() => {
-  const m = state.value.ess_mode
-  if (!m) return 'ESS'
-  if (m.is_external) return 'External'
-  return m.mode_name || 'ESS'
-})
+const essText = computed(() => ess.value.text)
 
 const mpptTotal = computed(() => state.value.mppt_total)
 const pvInvertersTotal = computed(() =>
@@ -242,33 +379,22 @@ const pvInvertersTotal = computed(() =>
     : undefined)
 )
 
-const evCharging = computed(() => {
-  const kw = parseFloat(String(state.value.ev_charging_kw)) || 0
-  return kw > 0 ? kw.toFixed(1) + 'kW' : '0'
-})
-
-const evPower = computed(() => formatPower(state.value.ev_power))
-const evPowerWatts = computed(() => Math.abs(state.value.ev_power || 0))
-const evChargingKw = computed(() => Number.parseFloat(String(state.value.ev_charging_kw)) || 0)
+const ev = computed(() => evTelemetry(state.value))
+const evCharging = computed(() => ev.value.chargingKw === undefined ? '—' : `${formatNumber(ev.value.chargingKw, 1)}kW`)
+const evPower = computed(() => formatPower(ev.value.power))
+const evPowerWatts = computed(() => ev.value.power)
+const evChargingKw = computed(() => ev.value.chargingKw)
 const evLoadPower = computed(() => {
   const loads = state.value.loads
   if (!loads) return 0
   for (const [key, val] of Object.entries(loads)) {
-    if (key.toLowerCase().includes('ev') || key.toLowerCase().includes('charger')) return val
+    const name = (state.value.load_names?.[key] ?? key).toLowerCase()
+    if (typeof val === 'number' && Number.isFinite(val) && (name.includes('ev') || name.includes('charger'))) return val
   }
   return 0
 })
 
-const sortedLoads = computed(() => {
-  const loads = state.value.loads || {}
-  const uiConfig = state.value.ui_config || {}
-  const loadsConfig = uiConfig.loads || {}
-  const hiddenLoads = loadsConfig.hidden || ['solar_shed']
-  const minWatts = loadsConfig.min_watts || 10
-  return Object.entries(loads)
-    .filter(([name, v]) => v > minWatts && !hiddenLoads.includes(name))
-    .sort((a, b) => b[1] - a[1])
-})
+const sortedLoads = computed(() => activeLoads(state.value))
 
 const batteries = computed(() => {
   const tiles: Array<{
@@ -280,17 +406,6 @@ const batteries = computed(() => {
     state: string
     timeToGo?: string
   }> = []
-  // Bank measurements selected by the Cerbo backend.
-  if (state.value.battery_soc !== undefined && state.value.battery_soc !== null) {
-    tiles.push({
-      name: 'Bank',
-      voltage: state.value.battery_voltage,
-      current: state.value.battery_current,
-      power: state.value.battery_power,
-      soc: state.value.battery_soc,
-      state: 'System',
-    })
-  }
   for (const b of state.value.batteries || []) {
     tiles.push({
       name: b.name || `Battery ${b.instance ?? ''}`,
@@ -298,7 +413,7 @@ const batteries = computed(() => {
       current: b.current,
       power: b.power,
       soc: b.soc,
-      state: b.state || 'Unknown',
+      state: b.state || tr('Unknown'),
       timeToGo: b.time_to_go || '',
     })
   }
@@ -329,17 +444,21 @@ const solarSources = computed(() => {
   return sources
 })
 
-onMounted(async () => {
-  if (!readOnly) setNotificationCommandSender(wsSend)
+let cleanupSystemNotifications: (() => void) | undefined
+onMounted(() => {
+  if (!readOnly) {
+    setNotificationCommandSender(wsSend)
+    cleanupSystemNotifications = initSystemNotifications()
+  }
   forceUpdateChart()
-  await connectMqtt()
+  connectMqtt()
   if (!readOnly) {
     initHa()
-    void initSystemNotifications()
   }
 })
 
 onUnmounted(() => {
+  cleanupSystemNotifications?.()
   setNotificationCommandSender(null)
   cleanupConnection()
   cleanupHa()

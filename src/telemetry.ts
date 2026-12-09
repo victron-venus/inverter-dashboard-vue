@@ -1,3 +1,4 @@
+import { formatNumber } from './i18n'
 import type { InverterState } from './composables/useInverterState'
 
 /** Go emits numeric zero with availability=false; Python may emit null.
@@ -25,12 +26,13 @@ export function normalizeTelemetry(input: InverterState): InverterState {
 
 /** WebSocket reachability does not imply the backend's MQTT connection is live. */
 export function connectionStatus(input: InverterState): boolean | undefined {
-  if (input.data_source === 'igw' && typeof input.gateway_connected === 'boolean') {
-    return input.gateway_connected
+  if (typeof input.native_connected === 'boolean') return input.native_connected
+  if (input.data_source === 'igw') {
+    return typeof input.gateway_connected === 'boolean' ? input.gateway_connected : undefined
   }
   return typeof input.mqtt_connected === 'boolean' ? input.mqtt_connected : undefined
 }
 
 export function formatMeasurement(value: number | undefined, digits: number, unit: string): string {
-  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) + unit : '—'
+  return typeof value === 'number' && Number.isFinite(value) ? formatNumber(value, digits) + unit : '—'
 }

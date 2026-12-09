@@ -1,7 +1,7 @@
 {
   "name": "inverter-dashboard-vue",
   "private": true,
-  "version": "2.2.2",
+  "version": "2.2.16",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -18,22 +18,31 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@lucide/vue": "^1.43.0",
+    "@lucide/vue": "^1.66.0",
     "@tailwindcss/vite": "^4.3.0",
+    "@univerjs/preset-sheets-core": "1.6.1",
+    "@univerjs/presets": "1.6.1",
     "echarts": "^6.1.0",
-    "vue": "^3.5.42",
-    "vue-echarts": "^8.3.0",
+    "vue": "^3.5.44",
+    "vue-echarts": "^8.3.2",
     "vue-i18n": "^11"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.4.16",
-    "@vitejs/plugin-vue": "^6.0.7",
-    "@vue/test-utils": "^2.5.0",
-    "happy-dom": "^20.14.0",
+    "@biomejs/biome": "2.6.10",
+    "@vitejs/plugin-vue": "^6.0.10",
+    "@vue/test-utils": "^2.5.1",
+    "fake-indexeddb": "6.2.8",
+    "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.0",
-    "typescript": "5.9.3",
-    "vite": "^8.2.2",
-    "vitest": "^5.0.0",
-    "vue-tsc": "3.3.11"
+    "typescript": "6.0.3",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5",
+    "vue-tsc": "3.3.14"
+  },
+  "overrides": {
+    "glob": "14.0.7",
+    "editorconfig": {
+      "minimatch": "11.0.10"
+    }
   }
 }

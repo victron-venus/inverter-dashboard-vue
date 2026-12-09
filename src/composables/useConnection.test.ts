@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { addHistoryPoint } from './useChart'
 import { useConnection } from './useConnection'
 import { mqttConnected, state } from './useInverterState'
 
 vi.mock('../config/publicMode', () => ({
   apiUrl: (path: string) => path,
-  gatewaySnapshotPath: () => '/snapshot',
+  gatewaySnapshotUrl: () => '/snapshot',
   isPublicMode: () => true,
 }))
 vi.mock('./useChart', () => ({ addHistoryPoint: vi.fn() }))
@@ -35,11 +36,20 @@ async function connect() {
 }
 
 describe('public snapshot freshness', () => {
+  it('rejects redirects at fetch and keeps credentials on the same origin', async () => {
+    await connect()
+    expect(fetchMock).toHaveBeenCalledWith('/snapshot', expect.objectContaining({
+      credentials: 'same-origin',
+      redirect: 'error',
+    }))
+  })
+
   it.each([
     ['HTTP error', () => Promise.resolve(response(snapshot(999), false))],
     ['network failure', () => Promise.reject(new Error('offline'))],
     ['null JSON', () => Promise.resolve(response(null))],
     ['array JSON', () => Promise.resolve(response([]))],
+    ['redirected response', () => Promise.resolve({ ...response(snapshot(999)), redirected: true })],
     [
       'invalid JSON',
       () =>
@@ -58,6 +68,7 @@ describe('public snapshot freshness', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(mqttConnected.value).toBe(false)
     expect(state.value.gt).toBe(123)
+    expect(addHistoryPoint).toHaveBeenLastCalledWith({})
     fetchMock.mockResolvedValue(response(snapshot(456)))
     await vi.advanceTimersByTimeAsync(3000)
     expect(mqttConnected.value).toBe(true)
@@ -102,6 +113,20 @@ describe('public snapshot freshness', () => {
     expect(fetchMock.mock.calls[1][1].signal.aborted).toBe(true)
     fetchMock.mockResolvedValue(response(snapshot(456)))
     await vi.advanceTimersByTimeAsync(12000)
+    expect(mqttConnected.value).toBe(true)
+  })
+
+  it('recovers from a fetch that ignores abort without accepting its late result', async () => {
+    let finish!: (value: unknown) => void
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    connection.connectMqtt()
+    const oldSignal = fetchMock.mock.calls[0][1].signal
+    await vi.advanceTimersByTimeAsync(12000)
+    expect(oldSignal.aborted).toBe(true)
+    expect(state.value.gt).toBe(123)
+    finish(response(snapshot(999)))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.value.gt).toBe(123)
     expect(mqttConnected.value).toBe(true)
   })
 

@@ -1,0 +1,127 @@
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+import NotificationBanner from './NotificationBanner.vue'
+import { setLocale } from '../i18n'
+import { state } from '../composables/useInverterState'
+import { bannerNotifications, upsertBanner } from '../composables/useNotifications'
+
+enableAutoUnmount(afterEach)
+
+const now = new Date('2026-10-05T20:02:00Z')
+const eventTime = '2026-10-05T11:47:00-07:00'
+const alarm = (ts = eventTime) => ({
+  id: 'victron-platform-0-1',
+  level: 'alarm' as const,
+  title: 'Internal failure',
+  body: 'JBD Battery Chain 1',
+  source: 'victron',
+  ts,
+})
+const render = () => mount(NotificationBanner, { global: { mocks: { $t: (key: string) => key } } })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(now)
+  bannerNotifications.value = []
+})
+afterEach(() => { vi.useRealTimers(); setLocale('en') })
+
+describe('notification event time', () => {
+  it('shows the source event age on receipt, including timezone offsets and exact time', () => {
+    upsertBanner(alarm())
+    const wrapper = render()
+    expect(wrapper.text()).toContain('1h 15m ago')
+    expect(wrapper.get('time').attributes('datetime')).toBe(eventTime)
+    expect(wrapper.get('time').attributes('title')).toBe(
+      new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'long' }).format(new Date(eventTime))
+    )
+  })
+
+  it('switches the displayed source time without changing the event or configured name', async () => {
+    upsertBanner({ ...alarm(), title: 'Solar', body: 'Grid' })
+    const wrapper = render()
+    setLocale('fr')
+    await nextTick()
+    const time = wrapper.get('time')
+    expect(time.attributes('datetime')).toBe(eventTime)
+    expect(time.attributes('title')).toBe(new Intl.DateTimeFormat('fr', { dateStyle: 'medium', timeStyle: 'long' }).format(new Date(eventTime)))
+    expect(wrapper.text()).toContain('Solar')
+    expect(wrapper.text()).toContain('Grid')
+    expect(time.text()).not.toBe('1h 15m ago')
+    expect(bannerNotifications.value[0].ts).toBe(eventTime)
+  })
+
+  it('ages a banner without any subsequent MQTT messages', async () => {
+    upsertBanner(alarm(now.toISOString()))
+    const wrapper = render()
+    expect(wrapper.text()).toContain('just now')
+    await vi.advanceTimersByTimeAsync(75 * 60_000)
+    expect(wrapper.text()).toContain('1h 15m ago')
+    expect(wrapper.text()).not.toContain('just now')
+  })
+
+  it('refreshes after background throttling and cleans up its timer and listeners', async () => {
+    upsertBanner(alarm(now.toISOString()))
+    const baselineTimers = vi.getTimerCount()
+    const wrapper = render()
+    vi.setSystemTime(new Date(now.getTime() + 75 * 60_000))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await nextTick()
+    expect(wrapper.text()).toContain('1h 15m ago')
+    vi.setSystemTime(new Date(now.getTime() + 76 * 60_000))
+    window.dispatchEvent(new Event('focus'))
+    await nextTick()
+    expect(wrapper.text()).toContain('1h 16m ago')
+    const removeDocument = vi.spyOn(document, 'removeEventListener')
+    const removeWindow = vi.spyOn(window, 'removeEventListener')
+    wrapper.unmount()
+    expect(vi.getTimerCount()).toBe(baselineTimers)
+    expect(removeDocument).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+    expect(removeWindow).toHaveBeenCalledWith('focus', expect.any(Function))
+    removeDocument.mockRestore()
+    removeWindow.mockRestore()
+  })
+
+  it.each(['', 'not-a-date', '1970-01-01T00:00:00Z'])(
+    'keeps an alarm visible without inventing a time for %j, then accepts its DateTime',
+    async (ts) => {
+      upsertBanner(alarm(ts))
+      const wrapper = render()
+      expect(wrapper.text()).toContain('Internal failure')
+      expect(wrapper.text()).toContain('notifications.timeUnavailable')
+      expect(wrapper.text()).not.toContain('just now')
+      expect(wrapper.find('time').exists()).toBe(false)
+      upsertBanner(alarm())
+      await nextTick()
+      expect(wrapper.text()).toContain('1h 15m ago')
+      expect(wrapper.text()).not.toContain('notifications.timeUnavailable')
+    }
+  )
+
+  it('does not describe a future source time as just now', () => {
+    upsertBanner(alarm(new Date(now.getTime() + 60_000).toISOString()))
+    const wrapper = render()
+    expect(wrapper.text()).not.toContain('just now')
+    expect(wrapper.get('time').text()).toBeTruthy()
+  })
+})
+
+
+it('renders authoritative backend warnings on initial sync and reconnect, then clears removed slots', async () => {
+  const wrapper = render()
+  const notifications = [alarm(), { ...alarm(), id: 'victron-platform-0-2', title: 'Low battery voltage', body: 'Quattro' }]
+  state.value = { gateway_connected: true, notifications }
+  await nextTick()
+  expect(wrapper.text()).toContain('Internal failure')
+  expect(wrapper.text()).toContain('Low battery voltage')
+  expect(wrapper.findAll('time').map((time) => time.text())).toEqual(['1h 15m ago', '1h 15m ago'])
+  state.value = { gateway_connected: false, notifications }
+  await nextTick()
+  state.value = { gateway_connected: true, notifications: notifications.map((item) => ({ ...item })) }
+  await nextTick()
+  expect(wrapper.findAll('time').map((time) => time.text())).toEqual(['1h 15m ago', '1h 15m ago'])
+  state.value = { gateway_connected: true, notifications: [] }
+  await nextTick()
+  expect(wrapper.text()).toBe('')
+})

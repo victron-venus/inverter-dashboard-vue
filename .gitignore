@@ -34,3 +34,18 @@ release-assets/
 __pycache__/
 *.pyc
 *.pyo
+
+# Locally compiled fuzz copies, mutations, and crash reproductions
+fuzz/.build/
+fuzz/.work/
+crash-*
+timeout-*
+leak-*
+oom-*
+
+# Browser acceptance traces, screenshots and runtime identity receipts
+.compatibility/
+browser-candidate/
+A*S.md
+
+AGENTS.md

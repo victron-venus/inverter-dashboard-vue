@@ -2,7 +2,8 @@
   "version_file": "package.json",
   "validation_workflows": [
     "ci.yml",
-    "codeql.yml"
+    "codeql.yml",
+    "dependency-review.yml"
   ],
   "artifact_pattern": "release-assets*",
   "local_checks": [
@@ -13,7 +14,7 @@
     "npm run build:all"
   ],
   "notes": [
-    "SPA and library tarballs are promoted unchanged. Browser/device acceptance remains a release operator check."
+    "SPA and library tarballs are promoted unchanged. Required CI exercises the built SPA and the release gate qualifies the exact packaged archive across desktop browser engines and operating systems; native device and physical controller acceptance remains a release operator check."
   ],
   "repository": "victron-venus/inverter-dashboard-vue",
   "mode": "release",
@@ -52,6 +53,31 @@
         "field": "version"
       }
     ],
-    "toolkit_revision": "5671b9a05817576a8ae6bd69cacfb3202c60ad0a"
+    "toolkit_revision": "5e413f80a4353d328b4529eae57992ac3987e2dd",
+    "required_build_receipts": [
+      "release-inputs-web.json"
+    ]
+  },
+  "single_entry_ci": true,
+  "release_notes": "CHANGELOG.md",
+  "toolkit_revision": "5e413f80a4353d328b4529eae57992ac3987e2dd",
+  "fuzzing": {
+    "toolkit_ref": "815827a27674ca813f66757fbdba2ac60e729e26"
+  },
+  "change_scope": {
+    "documentation_paths": [
+      "GOVERNANCE.md",
+      "README.de.md",
+      "README.fr.md",
+      "README.nl.md",
+      "README.ru.md",
+      "README.uk.md"
+    ],
+    "required_paths": [
+      "CHANGELOG.md"
+    ],
+    "always_validate_workflows": [
+      "codeql.yml"
+    ]
   }
 }
