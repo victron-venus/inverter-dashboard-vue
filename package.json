@@ -1,7 +1,7 @@
 {
   "name": "inverter-dashboard-vue",
   "private": true,
-  "version": "2.2.16",
+  "version": "0.0.0-state",
   "type": "module",
   "scripts": {
     "dev": "vite",
