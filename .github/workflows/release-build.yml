@@ -45,7 +45,7 @@ jobs:
           path: .
       - name: Apply frozen release version inputs
         shell: bash
-        run: python3 scripts/version_plan.py sync --root . --plan .release-plan.json
+        run: python3 scripts/apply_release_plan.py --root . --plan .release-plan.json
       - name: Verify committed release version
         run: python3 scripts/check-release-version.py "$RELEASE_VERSION" "$RELEASE_CHANNEL"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -71,7 +71,7 @@ jobs:
   browser-release:
     name: Qualify packaged SPA
     needs: web
-    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@8a845706d8698e46fc3edc67cd7b8b2ce30f54de # main
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@662fca939fe84f097ec885862abf5525b76873d6 # main
     permissions:
       contents: read
     with:
