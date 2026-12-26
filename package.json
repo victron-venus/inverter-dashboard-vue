@@ -37,12 +37,12 @@
     "typescript": "6.0.3",
     "vite": "^8.3.5",
     "vitest": "^5.0.5",
-    "vue-tsc": "3.4.4"
+    "vue-tsc": "3.4.5"
   },
   "overrides": {
-    "glob": "15.0.14",
+    "glob": "15.0.15",
     "editorconfig": {
-      "minimatch": "11.0.26"
+      "minimatch": "11.0.27"
     }
   }
 }
